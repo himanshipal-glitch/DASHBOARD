@@ -44,49 +44,50 @@ tag = cfg["tag"]
 base = load_base(cfg["csv"])
 model = get_model(tag)
 
-# per-series store of prices the user typed in this session
+# per-series list of prices the user typed this session (each = the next day)
 store_key = f"added_{tag}"
 if store_key not in st.session_state:
-    st.session_state[store_key] = {}          # {date -> price}
+    st.session_state[store_key] = []          # [price, price, ...] appended as consecutive days
 
-# ---------------- enter today's price ----------------
 last_date = base["date"].iloc[-1]
 last_price = float(base["price"].iloc[-1])
 added = st.session_state[store_key]
-cur_last = max(added) if added else last_date
+default_price = round(added[-1] if added else last_price, 2)
 
-st.sidebar.markdown("### ➕ Update today's price")
-d = st.sidebar.date_input("Date", value=(cur_last + pd.Timedelta(days=1)).date())
-p = st.sidebar.number_input(f"Price ({UNIT})", value=round(last_price, 2), step=0.5, format="%.2f")
+st.sidebar.markdown("### ➕ Enter latest price")
+st.sidebar.caption("Each price you add becomes the next day in the series, then both forecasts update.")
+p = st.sidebar.number_input(f"Price ({UNIT})", value=default_price, step=0.5, format="%.2f")
 c1, c2 = st.sidebar.columns(2)
-if c1.button("Save price", use_container_width=True):
-    st.session_state[store_key][pd.Timestamp(d)] = float(p)
+if c1.button("Add price", use_container_width=True, type="primary"):
+    st.session_state[store_key].append(float(p))
     st.rerun()
-if c2.button("Clear updates", use_container_width=True):
-    st.session_state[store_key] = {}
+if c2.button("Clear", use_container_width=True):
+    st.session_state[store_key] = []
     st.rerun()
-if added:
-    st.sidebar.caption(f"{len(added)} price(s) added this session (latest {max(added).date()}).")
 
-# ---------------- build working series ----------------
+# ---------------- build working series (contiguous, no fake gap-fill) ----------------
 work = base.copy()
 if added:
-    add_df = pd.DataFrame({"date": list(added), "price": list(added.values())})
-    work = pd.concat([work[~work["date"].isin(add_df["date"])], add_df]).sort_values("date")
-    full = pd.date_range(work["date"].min(), work["date"].max(), freq="D")
-    work = work.set_index("date").reindex(full)
-    work["price"] = work["price"].interpolate("linear").ffill().bfill()
-    work = work.rename_axis("date").reset_index()
+    ext_dates = pd.date_range(last_date + pd.Timedelta(days=1), periods=len(added), freq="D")
+    ext = pd.DataFrame({"date": ext_dates, "price": [float(x) for x in added]})
+    work = pd.concat([base, ext], ignore_index=True)
 
 fc = model.forecast(work["price"].to_numpy(), work["date"])
 cur_date = work["date"].iloc[-1]
 cur_price = float(work["price"].iloc[-1])
 hist = work.tail(120)
 
+if added:
+    st.sidebar.success(f"{len(added)} price(s) added (latest → {cur_date.date()}).")
+
 # ---------------- header ----------------
 st.title(name)
-st.caption(f"Latest price: **{cur_price:.2f} {UNIT}** on **{cur_date.date()}** · "
-           f"enter today's price in the sidebar to refresh both forecasts.")
+st.caption(f"Latest price: **{cur_price:.2f} {UNIT}** as of **{cur_date.date()}** · "
+           f"add a price in the sidebar to refresh both forecasts.")
+if (pd.Timestamp("today").normalize() - last_date).days > 20 and not added:
+    st.warning(f"⚠️ Base data ends **{last_date.date()}**. The model forecasts the days right after "
+               f"that. To get calendar-current forecasts, update `data/{cfg['csv']}` with recent daily "
+               f"prices — or add today's price(s) in the sidebar to extend the series day by day.")
 
 
 def base_fig(title):
