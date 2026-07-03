@@ -44,23 +44,33 @@ tag = cfg["tag"]
 base = load_base(cfg["csv"])
 model = get_model(tag)
 
-last_date = base["date"].iloc[-1]
-last_price = float(base["price"].iloc[-1])
-today = pd.Timestamp("today").normalize()
+base_last = base["date"].iloc[-1]
+base_price = float(base["price"].iloc[-1])
 
-st.sidebar.markdown("### 📅 Forecast as of")
-as_of = st.sidebar.date_input("Today's date", value=today.date())
-p = st.sidebar.number_input(f"Today's price ({UNIT})", value=round(last_price, 2), step=0.5, format="%.2f")
-st.sidebar.caption("Your price becomes the latest point; the 7-day and next-day forecasts run from this date.")
+# ---------------- extend with REAL recent prices (honest: true dates, no shifting) ----------------
+st.sidebar.markdown("### 📈 Update data")
+st.sidebar.caption(f"Real data ends **{base_last.date()}**. Upload recent daily prices to extend it — "
+                   f"forecasts are always dated from the last real day, never faked.")
+up = st.sidebar.file_uploader("Recent prices CSV (columns: date,price)", type="csv")
 
-# ---------------- build working series ----------------
-# Append today's price as the newest observation, then align the timeline so it ENDS
-# on the chosen date -> forecasts are dated forward (e.g. July). Uses the real recent
-# price history (shape unchanged); only the calendar labels are shifted to be current.
-as_of_ts = pd.Timestamp(as_of)
-vals = np.append(base["price"].to_numpy(), float(p))
-dates = pd.date_range(end=as_of_ts, periods=len(vals), freq="D")
-work = pd.DataFrame({"date": dates, "price": vals})
+work = base.copy()
+interp_days, up_rows = 0, 0
+if up is not None:
+    try:
+        add = pd.read_csv(up)
+        add.columns = [c.strip().lower() for c in add.columns]
+        add = add[["date", "price"]].copy()
+        add["date"] = pd.to_datetime(add["date"])
+        add = add.dropna().sort_values("date")
+        up_rows = len(add)
+        merged = pd.concat([base, add]).drop_duplicates("date", keep="last").sort_values("date")
+        full = pd.date_range(merged["date"].min(), merged["date"].max(), freq="D")
+        merged = merged.set_index("date").reindex(full)
+        interp_days = int(merged["price"].isna().sum())
+        merged["price"] = merged["price"].interpolate("linear").ffill().bfill()
+        work = merged.rename_axis("date").reset_index()
+    except Exception as e:
+        st.sidebar.error(f"Couldn't read that CSV: {e}")
 
 fc = model.forecast(work["price"].to_numpy(), work["date"])
 cur_date = work["date"].iloc[-1]
@@ -69,11 +79,16 @@ hist = work.tail(120)
 
 # ---------------- header ----------------
 st.title(name)
-st.caption(f"Latest price: **{cur_price:.2f} {UNIT}** as of **{cur_date.date()}** · "
+st.caption(f"Last **real** data point: **{cur_price:.2f} {UNIT}** on **{cur_date.date()}** · "
            f"forecasting **{(cur_date + pd.Timedelta(days=1)).date()} → "
            f"{(cur_date + pd.Timedelta(days=7)).date()}**.")
-st.caption(f"ℹ️ Timeline is shifted so your latest price shows as {cur_date.date()}; "
-           f"the underlying series shape is the real national data (last true point {last_date.date()}).")
+if up is not None and up_rows:
+    st.success(f"Extended with {up_rows} uploaded rows"
+               + (f" ({interp_days} missing days linearly interpolated)." if interp_days else "."))
+if (pd.Timestamp("today").normalize() - cur_date).days > 20:
+    st.warning(f"⚠️ Data ends {cur_date.date()} — {(pd.Timestamp('today').normalize() - cur_date).days} days "
+               f"behind today. Forecasts are dated from the last real day. To see genuine forecasts for "
+               f"**today onward**, upload recent daily prices in the sidebar.")
 
 
 def base_fig(title):
