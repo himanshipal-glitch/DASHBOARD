@@ -1,0 +1,9 @@
+{
+  "name": "pet3550",
+  "series_csv": "06_national_pet_band3550_daily.csv",
+  "lookback": 60,
+  "horizon": 7,
+  "test_frac": 0.3,
+  "last_date": "2026-03-12",
+  "n_days": 1806
+}

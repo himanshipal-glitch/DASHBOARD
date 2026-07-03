@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+_validate.py
+.streamlit/secrets.toml
+.DS_Store

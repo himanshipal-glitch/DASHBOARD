@@ -1,0 +1,9 @@
+{
+  "name": "ferrous",
+  "series_csv": "07_national_ferrous_daily.csv",
+  "lookback": 60,
+  "horizon": 7,
+  "test_frac": 0.3,
+  "last_date": "2025-07-03",
+  "n_days": 1140
+}
