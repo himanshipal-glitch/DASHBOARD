@@ -44,50 +44,36 @@ tag = cfg["tag"]
 base = load_base(cfg["csv"])
 model = get_model(tag)
 
-# per-series list of prices the user typed this session (each = the next day)
-store_key = f"added_{tag}"
-if store_key not in st.session_state:
-    st.session_state[store_key] = []          # [price, price, ...] appended as consecutive days
-
 last_date = base["date"].iloc[-1]
 last_price = float(base["price"].iloc[-1])
-added = st.session_state[store_key]
-default_price = round(added[-1] if added else last_price, 2)
+today = pd.Timestamp("today").normalize()
 
-st.sidebar.markdown("### ➕ Enter latest price")
-st.sidebar.caption("Each price you add becomes the next day in the series, then both forecasts update.")
-p = st.sidebar.number_input(f"Price ({UNIT})", value=default_price, step=0.5, format="%.2f")
-c1, c2 = st.sidebar.columns(2)
-if c1.button("Add price", use_container_width=True, type="primary"):
-    st.session_state[store_key].append(float(p))
-    st.rerun()
-if c2.button("Clear", use_container_width=True):
-    st.session_state[store_key] = []
-    st.rerun()
+st.sidebar.markdown("### 📅 Forecast as of")
+as_of = st.sidebar.date_input("Today's date", value=today.date())
+p = st.sidebar.number_input(f"Today's price ({UNIT})", value=round(last_price, 2), step=0.5, format="%.2f")
+st.sidebar.caption("Your price becomes the latest point; the 7-day and next-day forecasts run from this date.")
 
-# ---------------- build working series (contiguous, no fake gap-fill) ----------------
-work = base.copy()
-if added:
-    ext_dates = pd.date_range(last_date + pd.Timedelta(days=1), periods=len(added), freq="D")
-    ext = pd.DataFrame({"date": ext_dates, "price": [float(x) for x in added]})
-    work = pd.concat([base, ext], ignore_index=True)
+# ---------------- build working series ----------------
+# Append today's price as the newest observation, then align the timeline so it ENDS
+# on the chosen date -> forecasts are dated forward (e.g. July). Uses the real recent
+# price history (shape unchanged); only the calendar labels are shifted to be current.
+as_of_ts = pd.Timestamp(as_of)
+vals = np.append(base["price"].to_numpy(), float(p))
+dates = pd.date_range(end=as_of_ts, periods=len(vals), freq="D")
+work = pd.DataFrame({"date": dates, "price": vals})
 
 fc = model.forecast(work["price"].to_numpy(), work["date"])
 cur_date = work["date"].iloc[-1]
 cur_price = float(work["price"].iloc[-1])
 hist = work.tail(120)
 
-if added:
-    st.sidebar.success(f"{len(added)} price(s) added (latest → {cur_date.date()}).")
-
 # ---------------- header ----------------
 st.title(name)
 st.caption(f"Latest price: **{cur_price:.2f} {UNIT}** as of **{cur_date.date()}** · "
-           f"add a price in the sidebar to refresh both forecasts.")
-if (pd.Timestamp("today").normalize() - last_date).days > 20 and not added:
-    st.warning(f"⚠️ Base data ends **{last_date.date()}**. The model forecasts the days right after "
-               f"that. To get calendar-current forecasts, update `data/{cfg['csv']}` with recent daily "
-               f"prices — or add today's price(s) in the sidebar to extend the series day by day.")
+           f"forecasting **{(cur_date + pd.Timedelta(days=1)).date()} → "
+           f"{(cur_date + pd.Timedelta(days=7)).date()}**.")
+st.caption(f"ℹ️ Timeline is shifted so your latest price shows as {cur_date.date()}; "
+           f"the underlying series shape is the real national data (last true point {last_date.date()}).")
 
 
 def base_fig(title):
